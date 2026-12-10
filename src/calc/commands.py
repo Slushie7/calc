@@ -35,6 +35,9 @@ class Command:
     handler: Handler
     usage: str = ''  # argument syntax for help; empty means the command takes no argument
     options: Options | None = None  # what the argument can be, for the completion menu
+    # which arguments make the line this command, when not every one does: "sum stats on" is the sum command, but
+    # "sum + 5" is an expression (in calc mode, sum is the running total)
+    takes: Callable[[str], bool] | None = None
 
     @property
     def name(self) -> str:
@@ -75,6 +78,8 @@ class CommandTable:
             return None
         if not line.argument:
             return command
+        if command.takes is not None:
+            return command if command.takes(line.argument) else None
         if command.usage and not line.argument.startswith(_EXPRESSION_STARTS):
             return command
         return None  # e.g. "sum + 5": an expression that starts with a command word

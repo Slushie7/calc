@@ -30,7 +30,7 @@ from .lexing import Fragments
 from .modes import MODES, Mode
 from .modes.base import Output
 from .persistence import SettingsStore, data_directory
-from .settings import GENERAL, SETTINGS, Setting, Settings, find_setting
+from .settings import GENERAL, SETTINGS, Setting, Settings, find_setting, run_setting_command
 
 # What Ctrl+W or Ctrl+Z then Enter types in a plain console, without prompt_toolkit: ways out kept from
 # before. (With prompt_toolkit, Ctrl+Z undoes typing and Ctrl+W deletes a word, as in other programs.)
@@ -168,6 +168,7 @@ class App:
         for name, mode in self.modes.items():
             tables = (self.commands, self.setting_commands, self.mode_commands[name])
             mode.command_words = frozenset().union(*(table.names() for table in tables))
+            mode.save_setting = lambda setting: self._save([setting])
 
     def _general_commands(self) -> list[Command]:
         commands = [
@@ -780,17 +781,8 @@ class App:
     # ----------------------------------------------------------------------------------------
 
     def _setting_command(self, setting: Setting, argument: str) -> None:
-        if not argument:
-            print(f'{setting.label} is currently {style.value(setting.describe_value(self.settings))}')
-            return
-        resetting = argument.strip().lower() == 'reset'
-        if resetting:
-            setting.reset(self.settings)
-        else:
-            setting.change(self.settings, argument)
-        note = ' ' + style.dim('(the default)') if resetting else ''
-        print(f'{setting.label} is now {style.value(setting.describe_value(self.settings))}{note}')
-        self._save([setting])
+        if run_setting_command(setting, self.settings, argument):
+            self._save([setting])
 
     def _save(self, changed: Iterable[Setting] | None = None) -> None:
         if self.store is None:

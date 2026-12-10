@@ -61,6 +61,7 @@ def test_the_file_holds_what_you_would_type(store: SettingsStore) -> None:
         'preview': 'on',
         'clock': '12',
         'autosave': 'off',
+        'sumstats': 'off',
     }
 
 

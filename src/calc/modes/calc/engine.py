@@ -575,6 +575,16 @@ class Evaluator:
             raise CalcError('There is no previous result to continue from')
         return compile_expression(f'{target or "ans"} {operator} ({close_brackets(expr, closers)})', '')
 
+    def sum_stats(self) -> tuple[int, Decimal, Decimal, Decimal] | None:
+        """The sum's entries: count, mean, min and max (None when there are none)."""
+        if not self.sum_entries:
+            return None
+        amounts = [amount for amount, _ in self.sum_entries]
+        with localcontext() as ctx:
+            ctx.prec = self.settings.precision
+            mean = clean_decimal(self.sum_total / len(amounts), ctx.prec)
+        return len(amounts), mean, min(amounts), max(amounts)
+
     def _add_to_sum(self, value: Any) -> Decimal | None:
         amount = _summable(value, self.settings.precision)
         if amount is None:

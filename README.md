@@ -86,7 +86,9 @@ doesn't undo one changed in another: each saves only what it changed. Variables 
 - **Settings for every mode:** `places 2` rounds every number shown to at most 2 decimals (half up,
   for display only), so 1 shows as 1 and 2.5 as 2.5; `places 2 fixed` (or `places fixed 2`) always
   shows exactly 2, padding with zeros (1.00, 2.50), for money; `places off` goes back. `width 32` (or 8, 16, 64) shows negative numbers
-  in hex and binary as the bit pattern a register of that width holds. `undolimit 50` sets how
+  in hex and binary as the bit pattern a register of that width holds. `sumstats on` (or
+  `sum stats on`) shows the count, mean, min and max of sum mode's entries, in calc and time
+  mode. `undolimit 50` sets how
   many steps `undo` keeps (0 turns it off). `preview on|off` turns the live preview on or off.
   Time mode adds `clock 12|24`.
 - **undo** takes back the last line that changed something (a result, a variable, a sum entry,

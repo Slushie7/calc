@@ -37,6 +37,7 @@ def test_every_setting_can_be_shown_and_changed() -> None:
         'preview': 'off',
         'clock': '24',
         'autosave': 'on',
+        'sumstats': 'on',
     }
     assert set(examples) == {s.name for s in SETTINGS}
     settings = Settings()
@@ -50,7 +51,7 @@ def test_every_setting_can_be_shown_and_changed() -> None:
 def test_every_settings_field_has_a_command() -> None:
     names = {field.name for field in fields(Settings)}
     covered = {'clipboard', 'debug', 'commas', 'decimal', 'precision', 'display_format', 'pad', 'suffixes'}
-    covered |= {'places', 'places_fixed', 'width', 'undo', 'preview', 'twenty_four', 'autosave'}
+    covered |= {'places', 'places_fixed', 'width', 'undo', 'preview', 'twenty_four', 'autosave', 'sum_stats'}
     assert names == covered
 
 

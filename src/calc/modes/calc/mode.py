@@ -20,7 +20,18 @@ from ...numbers import MAX_INT_DIGITS
 from ...persistence import data_directory
 from ...settings import CALC, Settings, SuffixMode, show_places
 from ...style import plural
-from ..base import Mode, Output, sum_added, sum_list, sum_status, sum_toggled, total_line
+from ..base import (
+    SUM_COMMAND_USAGE,
+    Mode,
+    Output,
+    is_sum_stats,
+    sum_added,
+    sum_list,
+    sum_stats_line,
+    sum_status,
+    sum_toggled,
+    total_line,
+)
 from . import mathlib
 from .engine import RESERVED_NAMES, Evaluator, State, Value
 from .imports import Imported, is_import
@@ -155,7 +166,14 @@ class CalcMode(Mode):
 
     def commands(self) -> Sequence[Command]:
         return (
-            Command(('sum',), 'turn sum mode (a running total of results) on or off', self._toggle_sum),
+            Command(
+                ('sum',),
+                'turn sum mode (a running total of results) on or off; "sum stats on|off": show its count, mean,'
+                ' min and max',
+                self._toggle_sum,
+                SUM_COMMAND_USAGE,
+                takes=is_sum_stats,
+            ),
             Command(('reset',), 'forget all variables and previous results', self._reset),
             Command(('list',), "list the sum's entries, with the running total after each", self._list),
             Command(('vars',), 'list your variables, or remove them all with "vars clear"', self._vars, '[clear]'),
@@ -183,11 +201,24 @@ class CalcMode(Mode):
     def _total(self) -> str:
         return format_number(self.engine.sum_total, self.settings)
 
-    def _toggle_sum(self, _argument: str) -> None:
+    def _toggle_sum(self, argument: str) -> None:
+        if self.sum_stats_command(argument):
+            return
+        stats = self._stats_line()  # the finished sum's, before toggle_sum starts a new one
         enabled = self.engine.toggle_sum()
         print(sum_toggled(enabled, 'number', self._total()))
         if not enabled:
+            if stats is not None:
+                print(stats)
             self.last_copy = self._total()
+
+    def _stats_line(self) -> str | None:
+        """The sum's count, mean, min and max, when "sum stats" is on and there are entries."""
+        stats = self.engine.sum_stats() if self.settings.sum_stats else None
+        if stats is None:
+            return None
+        count, mean, low, high = stats
+        return sum_stats_line(count, *(format_number(number, self.settings) for number in (mean, low, high)))
 
     def _reset(self, _argument: str) -> None:
         self.engine.reset()
@@ -266,6 +297,9 @@ class CalcMode(Mode):
 
         entries = [(shown(amount), shown(total)) for amount, total in self.engine.sum_entries]
         print(sum_list(entries, sum_mode=self.engine.sum_mode))
+        stats = self._stats_line()
+        if stats is not None:
+            print(stats)
 
     # --- variables (#21) ---------------------------------------------------------------------
 
@@ -559,6 +593,9 @@ class CalcMode(Mode):
             total = self.engine.sum_total
             total_shown = show_value(total, self.settings, request)
             text = sum_added(style.value(magnitude), negative=amount < 0, total=total_shown.display)
+            stats = self._stats_line()
+            if stats is not None:
+                text = f'{text}\n{stats}'
             output = Output(text, total_shown.text, value=total, raw=self._raw(total))
         elif self.engine.sum_mode:
             what = 'a number' if _is_number(outcome.value) or isinstance(outcome.value, complex) else 'a real number'
@@ -763,6 +800,10 @@ class CalcMode(Mode):
             f'total after each, and {c("undo")} takes back the last one. Pasting a column of numbers adds each one;'
             f' {c("as hex")}',
             'on its own shows the total that way.',
+            f'{c("sum stats on")} also shows the count, mean, min and max of the entries after each one, in'
+            f' {c("list")}, and at the end;',
+            f"{c('sum stats off')} stops it, and {c('sum stats')} says which it is (it's a setting, kept between"
+            ' sessions, and works in time mode too).',
             *style.table(
                 [
                     [c('sum'), d('sum mode is now enabled; total: 0')],
