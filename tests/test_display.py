@@ -41,6 +41,16 @@ def first(out: str) -> str:
         ('as fraction', '', Request('fraction')),
         ('  in hex 4  ', '', Request('hex', 4)),
         ('175 cm to ft in as fraction 16', '175 cm to ft in', Request('fraction', 16)),
+        ('2/3 as fraction 16 reduce', '2/3', Request('fraction', 16, reduce=True)),
+        ('2/3 in fraction 16 REDUCED', '2/3', Request('fraction', 16, reduce=True)),
+        ('as fraction reduce', '', Request('fraction', reduce=True)),
+        # "/" is short for "fraction"
+        ('2/3 as /', '2/3', Request('fraction')),
+        ('2/3 in / 16', '2/3', Request('fraction', 16)),
+        ('2/3 as /16', '2/3', Request('fraction', 16)),
+        ('2/3 as / 16 reduce', '2/3', Request('fraction', 16, reduce=True)),
+        ('as /8', '', Request('fraction', 8)),
+        ('5/16/26 as /', '5/16/26', Request('fraction')),
     ],
 )
 def test_split_request(text: str, rest: str, request_: Request) -> None:
@@ -48,7 +58,20 @@ def test_split_request(text: str, rest: str, request_: Request) -> None:
 
 
 @pytest.mark.parametrize(
-    'text', ['5 in hexagon', 'x in fractions_list', 'as', 'hex', '5 as hex x', "'as hex'", 'ashex']
+    'text',
+    [
+        '5 in hexagon',
+        'x in fractions_list',
+        'as',
+        'hex',
+        '5 as hex x',
+        "'as hex'",
+        'ashex',
+        '5 as/16',  # "/" needs a space before it, as the words do
+        '1 as fraction16',
+        '3 reduce',
+        '1 as /x',
+    ],
 )
 def test_lines_without_a_request_are_left_alone(text: str) -> None:
     assert split_request(text) == (text, None)
@@ -59,10 +82,15 @@ def test_bad_requests() -> None:
         split_request('3 as fraction 0')
     with pytest.raises(CalcError):
         split_request('3 as dec 4')
+    with pytest.raises(CalcError, match='at least 1'):
+        split_request('3 as / 0')
+    with pytest.raises(CalcError, match='only goes with "as fraction"'):
+        split_request('255 as hex 8 reduce')
 
 
 def test_request_names() -> None:
     assert str(Request('fraction', 16)) == 'as fraction 16'
+    assert str(Request('fraction', 16, reduce=True)) == 'as fraction 16 reduced'
     assert str(Request('hex')) == 'as hex'
 
 
@@ -170,14 +198,21 @@ def test_fractions_in_calc_mode(app: App, capsys: pytest.CaptureFixture[str], cl
     assert out.strip().splitlines() == ['≈355/113', '(off by 2.7E-7)']
     assert clipboard.copies[-1] == '355/113'
     assert first(run(app, capsys, '2/3 as fraction 16')) == '≈11/16'
-    assert first(run(app, capsys, '0.5 as fraction 16')) == '1/2'  # reduced: not 8/16
+    assert first(run(app, capsys, '0.5 as fraction 16')) == '8/16'  # a denominator given is kept
+    assert first(run(app, capsys, '0.5 as fraction 16 reduce')) == '1/2'
+    assert first(run(app, capsys, '0.5 as fraction 16 reduced')) == '1/2'
+    assert first(run(app, capsys, '2/3 as fraction 16 reduce')) == '≈11/16'  # not reducible: stays over 16
+    assert first(run(app, capsys, '2 as fraction 16')) == '32/16'
+    assert first(run(app, capsys, '0.75 as fraction')) == '3/4'  # without a denominator, always reduced
     assert first(run(app, capsys, '1e6 as fraction')) == '1000000'
 
 
 def test_fraction_on_its_own_uses_the_last_result(app: App, capsys: pytest.CaptureFixture[str]) -> None:
     run(app, capsys, '1.375')
     assert first(run(app, capsys, 'as fraction')) == '11/8'
-    assert first(run(app, capsys, 'as fraction 4')) == '≈3/2'
+    assert first(run(app, capsys, 'as fraction 4')) == '≈6/4'
+    assert first(run(app, capsys, 'as fraction 4 reduce')) == '≈3/2'
+    assert first(run(app, capsys, 'as / 4')) == '≈6/4'
     assert app.mode.engine.ans == Decimal('1.375')  # type: ignore[attr-defined]  # unchanged
 
 
@@ -194,8 +229,10 @@ def test_fraction_is_reserved_in_calc_mode(app: App, capsys: pytest.CaptureFixtu
 
 def test_fractions_in_convert_mode(app: App, capsys: pytest.CaptureFixture[str], clipboard: FakeClipboard) -> None:
     run(app, capsys, 'convert')
-    assert first(run(app, capsys, '175 cm to ft in as fraction 16')) == '175 cm = ≈5 ft 8 7/8 in'
-    assert clipboard.copies[-1] == '5 ft 8 7/8 in'
+    assert first(run(app, capsys, '175 cm to ft in as fraction 16')) == '175 cm = ≈5 ft 8 14/16 in'
+    assert first(run(app, capsys, '175 cm to ft in as fraction 16 reduce')) == '175 cm = ≈5 ft 8 7/8 in'
+    assert first(run(app, capsys, '175 cm to ft in as /16')) == '175 cm = ≈5 ft 8 14/16 in'
+    assert clipboard.copies[-1] == '5 ft 8 14/16 in'
     assert first(run(app, capsys, '182.88 cm to ft in as fraction 16')) == '182.88 cm = 6 ft 0 in'  # carries
     assert (
         first(run(app, capsys, '1.5 ft to in as fraction')) == '1.5 ft = 18 in'

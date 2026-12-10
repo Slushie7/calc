@@ -6,6 +6,7 @@ import itertools
 import math
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from fractions import Fraction
 from typing import ClassVar, Final
 
@@ -18,7 +19,19 @@ from ...lexing import Fragments
 from ...numbers import UNSIGNED_NUMBER, parse_number
 from ...settings import DEFAULT_PRECISION, Settings, show_places
 from ..base import Mode, Output
-from .units import BASE_UNITS, CATEGORIES, UNITS, Unit, case_matches, convert, find_unit, normalize, units_in
+from .units import (
+    BASE_UNITS,
+    CATEGORIES,
+    UNITS,
+    Unit,
+    case_matches,
+    convert,
+    find_unit,
+    normalize,
+    settle_kinds,
+    stand_in_kinds,
+    units_in,
+)
 
 # A number, without a sign: a mixed number ("1 1/2"), a simple fraction ("1/2"), or digits with
 # optional grouping commas/underscores and an optional fraction or exponent.
@@ -209,10 +222,12 @@ def _parse_targets(text: str) -> list[Unit]:
 
 
 def _check_same_kind(units: list[Unit], action: str) -> None:
+    """Refuse units of different kinds, unless some can be taken as units they also stand for ("1 cup 2 oz": fluid
+    ounces), which _settle_kinds does once the whole line is read."""
     if len(units) < 2:
         return
     kinds = {unit.category for unit in units}
-    if len(kinds) > 1:
+    if len(kinds) > 1 and settle_kinds(units) is None:
         listed = style.choices([f'{unit.symbol} ({unit.category})' for unit in units], 'and', quote=False)
         raise CalcError(f"Can't {action} different kinds of unit: {listed}")
     if 'temperature' in kinds:
@@ -279,7 +294,10 @@ class ConvertMode(Mode):
             f'Enter {c("kinds")} (or just {c("units")}) for an overview, {c("units <kind>")} to list one kind,'
             f' or {c("units all")} for every unit.',
             'US gallons, pints and fluid ounces are the defaults; the imperial ones are "imp gal", "imp pt" and',
-            '"imp fl oz". Every factor is an exact definition (only the radian, 180/π degrees, can\'t be, and it uses',
+            '"imp fl oz". A unit that can only mean another kind in a line is taken as that, and the result says so:',
+            f'{c("16 oz to mL")} is fluid ounces (US), and {c("10 lb to N")} pounds-force (also ozf and kgf).'
+            ' "fl oz" is always a volume.',
+            "Every factor is an exact definition (only the radian, 180/π degrees, can't be, and it uses",
             f'π to more digits than the precision), so the only rounding is to the precision setting ({c("prec")}) at'
             f' the end. {c("commas on")} groups',
             'digits here too. When a result is split into units, a last part that rounds up to a whole unit carries:'
@@ -288,7 +306,8 @@ class ConvertMode(Mode):
             'and Mb megabits, mW milliwatts and MW megawatts, cal the small calorie and Cal the food one. A name that',
             'could be either, such as "mb", is an error that names both. kB, MB, GB are powers of 1,000 bytes;',
             'KiB, MiB, GiB powers of 1,024. Arcminutes and arcseconds are spelled out (\' and " are feet and inches).',
-            f'{c("as fraction 16")} shows a result to the nearest 1/16: {c("175 cm to ft in as fraction 16")}.',
+            f'{c("as fraction 16")} (or {c("as / 16")}) shows a result to the nearest 1/16, over 16 (8/16, not 1/2;'
+            f' add {c("reduce")} for that): {c("175 cm to ft in as fraction 16")}.',
             '',
             style.heading('Convert mode commands'),
             *style.table([[c(command.signature), command.summary] for command in self.commands()]),
@@ -319,7 +338,12 @@ class ConvertMode(Mode):
 
     @staticmethod
     def _unit_suggestions(partial: str, source: Unit | None) -> list[Suggestion]:
-        units = UNITS if source is None else [unit for unit in units_in(source.category) if unit is not source]
+        units: Sequence[Unit]
+        if source is None:
+            units = UNITS
+        else:  # its own kind first, then any it can also be taken as (volumes and forces after oz)
+            kinds = [source.category, *stand_in_kinds(source)]
+            units = [unit for kind in kinds for unit in units_in(kind) if unit is not source]
         return matching(partial.lstrip(), ((unit.symbol, unit.name) for unit in units))
 
     # ----------------------------------------------------------------------------------------
@@ -426,13 +450,24 @@ class ConvertMode(Mode):
         return self.settings.precision
 
     def _convert(self, amounts: list[Amount], targets: list[Unit], request: Request | None = None) -> Output:
+        line = (amounts, targets)  # as typed: "as fraction" on its own reads it again, and notes any guess again
+        amounts, targets, note = _settle_kinds(amounts, targets)
+        return _with_note(self._convert_settled(line, amounts, targets, request), note)
+
+    def _convert_settled(
+        self,
+        line: tuple[list[Amount], list[Unit]],
+        amounts: list[Amount],
+        targets: list[Unit],
+        request: Request | None,
+    ) -> Output:
         for _, source in amounts:
             for target in targets:
                 if source.category != target.category:
                     raise CalcError(
                         f"Can't convert {source.category} ({source.symbol}) to {target.category} ({target.symbol})"
                     )
-        self._last_line = (amounts, targets)
+        self._last_line = line
         digits = self._digits
         if len(amounts) == 1 and len(targets) == 1:
             (value, source), target = amounts[0], targets[0]
@@ -476,6 +511,11 @@ class ConvertMode(Mode):
         return parts, not (fraction and (not exact or parts[-1][0].approximate))
 
     def _overview(self, amounts: list[Amount], request: Request | None = None) -> Output:
+        typed = amounts
+        amounts, _, note = _settle_kinds(amounts, [])
+        return _with_note(self._overview_settled(typed, amounts, request), note)
+
+    def _overview_settled(self, typed: list[Amount], amounts: list[Amount], request: Request | None) -> Output:
         digits = self._digits
         source = amounts[0][1]
         value = source.from_base(sum((unit.to_base(v, digits) for v, unit in amounts), Fraction(0)), digits)
@@ -488,7 +528,7 @@ class ConvertMode(Mode):
             converted = convert(value, source, unit, digits)
             lines.append(f'    {style.value(self._show(converted, request).display)} {unit.symbol}')
         self.last = (value, source)
-        self._last_line = (amounts, None)
+        self._last_line = (typed, None)
         example = style.cmd(f'to {targets[-1].symbol}')
         reason = f'the last result is in several units (convert it to one, e.g. {example}, to copy it)'
         return Output('\n'.join(lines), uncopyable=reason)
@@ -534,6 +574,29 @@ def _converts_last(text: str, target: str) -> bool:
     except CalcError:
         return False
     return True
+
+
+def _settle_kinds(amounts: list[Amount], targets: list[Unit]) -> tuple[list[Amount], list[Unit], str | None]:
+    """The amounts and targets with units taken as the ones they also stand for where that's the only way to make
+    them one kind ("16 oz to mL" is 16 fl oz), and a note saying so (None when nothing was taken for anything)."""
+    swaps = settle_kinds([unit for _, unit in amounts] + targets)
+    if not swaps:
+        return amounts, targets, None
+    amounts = [(value, swaps.get(unit, unit)) for value, unit in amounts]
+    targets = sorted((swaps.get(unit, unit) for unit in targets), key=lambda unit: unit.factor, reverse=True)
+    if len(set(targets)) < len(targets):  # "to fl oz oz"
+        raise CalcError('Each unit can only appear once')
+    taken = '; '.join(f'{old.symbol} is taken as {new.symbol}, the {_short_name(new)}' for old, new in swaps.items())
+    return amounts, targets, f'({taken})'
+
+
+def _short_name(unit: Unit) -> str:
+    """A unit's name without what's in brackets: "pound-force"."""
+    return unit.name.split(' (')[0]
+
+
+def _with_note(output: Output, note: str | None) -> Output:
+    return output if note is None else replace(output, text=f'{output.text}\n{style.dim(note)}')
 
 
 def _whole_parts(magnitude: Fraction, targets: list[Unit], digits: int) -> tuple[list[tuple[int, Unit]], Fraction]:

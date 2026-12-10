@@ -19,10 +19,14 @@ a precision setting over 50 digits, π worked out to 10 digits more than the pre
 shown is right at any precision.
 
 Temperatures are converted as temperatures, not differences: 0 °C is 32 °F.
+
+A few names are used for a unit of another kind as well as their own: an ounce is also the fluid ounce
+("16 oz to mL"), and the ounce, pound and kilogram are also their forces ("10 lb to N"). When the units of
+a line can only be the same kind that way, they're taken as that (see settle_kinds).
 """
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final, Literal
@@ -489,6 +493,48 @@ def find_unit(text: str) -> Unit | None:
         found = _FOLDED.get(key.lower(), [])
         return found[0] if len(found) == 1 else None
     return None
+
+
+# The units a name can also stand for, one per kind: the US fluid ounce (the default, as the US gallon and pint are)
+# and the forces. Only these are ever taken for another unit, and never the other way round: "fl oz to g" is an
+# error, since "fl oz" can't mean anything but volume.
+_STAND_IN_SYMBOLS: Final[dict[str, tuple[str, ...]]] = {
+    'oz': ('fl oz', 'ozf'),
+    'lb': ('lbf',),
+    'kg': ('kgf',),
+}
+STAND_INS: Final[dict[Unit, dict[Category, Unit]]] = {}
+for _symbol, _others in _STAND_IN_SYMBOLS.items():
+    _stand_ins = STAND_INS[_EXACT[_symbol]] = {}
+    for _other in _others:
+        _stand_in = _EXACT[_other]
+        if _stand_in.category == _EXACT[_symbol].category or _stand_in.category in _stand_ins:
+            raise ValueError(f'{_symbol} can stand for one unit of each other kind, and {_other} is a second')
+        _stand_ins[_stand_in.category] = _stand_in
+
+
+def settle_kinds(units: Iterable[Unit]) -> dict[Unit, Unit] | None:
+    """How to make `units` all one kind by taking some of them as the units they also stand for (STAND_INS):
+    each unit to replace and its replacement. {} when they're already one kind, and None when they can't be
+    made one, or could be made more than one (then nothing is guessed).
+
+    [oz, mL] -> {oz: fl oz}; [lb, oz, N] -> {lb: lbf, oz: ozf}; [oz, lb] -> {}; [fl oz, g] -> None."""
+    units = list(units)
+    if len({unit.category for unit in units}) <= 1:
+        return {}
+    fits = [
+        category
+        for category in CATEGORIES
+        if all(unit.category == category or category in STAND_INS.get(unit, {}) for unit in units)
+    ]
+    if len(fits) != 1:
+        return None
+    return {unit: STAND_INS[unit][fits[0]] for unit in units if unit.category != fits[0]}
+
+
+def stand_in_kinds(unit: Unit) -> list[Category]:
+    """The other kinds `unit` can be taken as (volume and force for oz), for completion."""
+    return list(STAND_INS.get(unit, {}))
 
 
 def case_matches(text: str) -> list[Unit]:
