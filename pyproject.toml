@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "calc"
+version = "2.6.0"
+description = "A REPL calculator with four modes: Decimal-precision expressions, times and dates, unit conversions and fuse currents"
+requires-python = ">=3.15"
+dependencies = ["colorama", "prompt_toolkit>=3.0"]
+
+[project.optional-dependencies]
+dev = ["pytest", "hypothesis", "mypy", "types-colorama", "ruff"]
+
+[project.scripts]
+calc = "calc.app:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]  # so the tests run without installing the package
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+python_version = "3.15"
+platform = "win32"  # calc only runs on Windows, so the Windows-only code (the clipboard) is what gets checked
+mypy_path = "src"

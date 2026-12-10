@@ -1,0 +1,27 @@
+line-length = 119
+src = ["src"]
+target-version = "py315"
+
+[format]
+quote-style = "single"
+
+[lint]
+# Ruff only checks Python 3.15 code in preview mode. This keeps preview's extra rules off unless
+# they're selected by their exact code.
+preview = true
+explicit-preview-rules = true
+allowed-confusables = ["µ", "×"]  # the micro sign (calc accepts it alongside Greek mu), and × for times
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "PIE", "RET", "PL", "RUF", "S", "BLE", "A"]
+ignore = [
+    "PLR2004",  # magic values: the numbers here are mostly the subject matter
+    "S101",     # assert: used in tests
+    "SIM102",   # nested ifs that read better than one combined condition
+    "SIM117",   # nested withs
+]
+
+[lint.pylint]
+max-args = 6  # pytest fixtures arrive as arguments
+max-positional-args = 6
+
+[lint.per-file-ignores]
+"tests/*" = ["PLC0415"]  # some tests import inside the test on purpose (after setup, or optional packages)
