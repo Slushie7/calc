@@ -28,7 +28,7 @@ from ...display import Request, Shown, show_number
 from ...errors import CalcError
 from ...settings import Settings
 from ...style import plural
-from ..base import sum_added
+from ..base import sum_added, sum_stats_line
 from .context import Context, Offset, local_offset
 from .parser import Parser
 from .tokens import DURATION_UNITS, KEYWORDS, MONTHS, Token, tokenize
@@ -70,6 +70,7 @@ class Result:
     text: str  # shown
     copy: str  # put on the clipboard
     notes: tuple[str, ...] = ()  # assumptions and warnings, without brackets
+    stats: str | None = None  # in sum mode with "sum stats on": the entries' count, mean, min and max
 
 
 class TimeEngine:
@@ -167,7 +168,15 @@ class TimeEngine:
         self.last = (Duration(self.sum_total), context)
         total = hms(self.sum_total)
         text = sum_added(hms(abs(seconds)), negative=seconds < 0, total=self.total_text(), styled=False)
-        return Result(Duration(self.sum_total), text, total, context.all_notes())
+        return Result(Duration(self.sum_total), text, total, context.all_notes(), self.stats_text())
+
+    def stats_text(self) -> str | None:
+        """The sum's count, mean, min and max, when "sum stats" is on and there are entries."""
+        if not self.settings.sum_stats or not self.sum_entries:
+            return None
+        amounts = [seconds for seconds, _ in self.sum_entries]
+        mean = self.sum_total / len(amounts)
+        return sum_stats_line(len(amounts), hms(mean), hms(min(amounts)), hms(max(amounts)))
 
     def total_text(self) -> str:
         """The running total: "30:18 (30.3 hours)"."""

@@ -152,6 +152,7 @@ def test_every_setting_resets_on_its_own(app: App, capsys: pytest.CaptureFixture
         'preview': 'off',
         'clock': '24',
         'autosave': 'on',
+        'sumstats': 'on',
     }
     found = setting
     run(app, capsys, f'{found.name} {changed[found.name]}', 'prec 40' if found.name != 'prec' else 'commas on')

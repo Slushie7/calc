@@ -15,7 +15,15 @@ from ...errors import CalcError
 from ...lexing import Fragments
 from ...settings import DEFAULT_PRECISION, TIME, Settings, show_places
 from ...style import strip_ansi
-from ..base import Mode, Output, sum_list, sum_status, sum_toggled
+from ..base import (
+    SUM_COMMAND_USAGE,
+    Mode,
+    Output,
+    is_sum_stats,
+    sum_list,
+    sum_status,
+    sum_toggled,
+)
 from .dates import age_lines, calendar_request, info_lines, month_lines, year_lines
 from .engine import DURATION_UNITS, KEYWORDS, MONTHS, Result, TimeEngine
 from .lexer import highlight_time
@@ -62,7 +70,14 @@ class TimeMode(Mode):
 
     def commands(self) -> Sequence[Command]:
         return (
-            Command(('sum',), 'turn sum mode (a running total of durations) on or off', self._toggle_sum),
+            Command(
+                ('sum',),
+                'turn sum mode (a running total of durations) on or off; "sum stats on|off": show its count,'
+                ' mean, min and max',
+                self._toggle_sum,
+                SUM_COMMAND_USAGE,
+                takes=is_sum_stats,
+            ),
             Command(('list',), "list the sum's entries, with the running total after each", self._list),
             Command(('info',), 'facts about a date: weekday, day of the year, ISO week, ...', self._info, '[date]'),
             Command(
@@ -108,15 +123,23 @@ class TimeMode(Mode):
 
     # --- commands ----------------------------------------------------------------------------
 
-    def _toggle_sum(self, _argument: str) -> None:
+    def _toggle_sum(self, argument: str) -> None:
+        if self.sum_stats_command(argument):
+            return
+        stats = self.engine.stats_text()  # the finished sum's, before toggle_sum starts a new one
         enabled = self.engine.toggle_sum()
         print(sum_toggled(enabled, 'duration', self.engine.total_text()))
         if not enabled:
+            if stats is not None:
+                print(stats)
             self.last_copy = hms(self.engine.sum_total)
 
     def _list(self, _argument: str) -> None:
         entries = [(hms(seconds), hms(total)) for seconds, total in self.engine.sum_entries]
         print(sum_list(entries, sum_mode=self.engine.sum_mode))
+        stats = self.engine.stats_text()
+        if stats is not None:
+            print(stats)
 
     def _date(self, text: str, command: str, notes: list[str]) -> dt.date:
         """The date an argument gives ("5/16/26", "today + 30 days"). Any guess made reading it ("5/16
@@ -190,7 +213,7 @@ class TimeMode(Mode):
             start = len(result.text)
         end = start + len(result.copy)
         shown = result.text[:start] + style.value(result.text[start:end]) + result.text[end:]
-        lines = [shown, *_notes(list(result.notes))]
+        lines = [shown, *([result.stats] if result.stats else []), *_notes(list(result.notes))]
         if isinstance(result.value, Number):  # a plain number: "copy raw" gives it in full
             number = result.value.value
             plain = number if result.value.unit is None else None
@@ -274,7 +297,8 @@ class TimeMode(Mode):
             ' show others.',
             f'{c("sum")} adds up durations ({c("7:41")}) and ranges ({c("9:30am to 5pm")}) as you enter them;'
             f' {c("list")} shows them,',
-            f'and {c("undo")} takes back the last one. Enter {c("sum")} again to finish.',
+            f'and {c("undo")} takes back the last one. Enter {c("sum")} again to finish.'
+            f' {c("sum stats on")} also shows the count, mean, min and max.',
         ]
         commands = [
             style.heading('Time mode commands'),

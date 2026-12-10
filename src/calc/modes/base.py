@@ -11,7 +11,7 @@ from ..completion import Suggestion
 from ..display import Request, split_request
 from ..errors import CalcError
 from ..lexing import Fragments, plain
-from ..settings import Settings
+from ..settings import SUM_STATS, Setting, Settings, run_setting_command
 from ..style import cmd, dim, name, strip_ansi, table, value
 
 
@@ -54,6 +54,8 @@ class Mode(ABC):
         self.command_words: frozenset[str] = frozenset()
         # set by a command that asks "are you sure?": run if the next line is "y" or "yes"
         self.pending_confirmation: Callable[[], None] | None = None
+        # saves a setting a mode's command changed, as the setting's own command would (set by the app)
+        self.save_setting: Callable[[Setting], None] = lambda _setting: None
 
     @property
     def prompt(self) -> str:
@@ -98,6 +100,18 @@ class Mode(ABC):
     def known_names(self) -> list[str]:
         """Names of the user's own and the mode's (variables, functions), for "did you mean" after a typo."""
         return []
+
+    def sum_stats_command(self, argument: str) -> bool:
+        """For a mode with sum mode: "sum stats", "sum stats on|off|reset" show or change the sumstats setting.
+        False when there's no argument (a plain "sum", which turns sum mode on or off)."""
+        if not argument.strip():
+            return False
+        word, _, rest = argument.strip().partition(' ')
+        if word.lower() != 'stats':
+            raise CalcError(f'Expected "sum", or "sum stats" with "on" or "off", not "sum {argument.strip()}"')
+        if run_setting_command(SUM_STATS, self.settings, rest):
+            self.save_setting(SUM_STATS)
+        return True
 
     def split_request(self, text: str) -> tuple[str, Request | None]:
         """`text` without a trailing display request ("... as fraction 16", "in hex"), and the request."""
@@ -194,6 +208,21 @@ def sum_added(amount: str, *, negative: bool, total: str, styled: bool = True) -
     mode colours the copied part itself)."""
     verb, preposition = ('Subtracted', 'from') if negative else ('Added', 'to')
     return f'{verb} {amount} {preposition} the total\n{total_line(total, styled=styled)}'
+
+
+def sum_stats_line(count: int, mean: str, low: str, high: str) -> str:
+    """The stats sum mode shows with "sum stats on", already formatted: "Count: 3  Mean: 2  Min: -4  Max: 5"."""
+    parts = [('Count', str(count)), ('Mean', mean), ('Min', low), ('Max', high)]
+    return '  '.join(f'{dim(label)}: {text}' for label, text in parts)
+
+
+SUM_COMMAND_USAGE = '[stats [on|off]]'
+
+
+def is_sum_stats(argument: str) -> bool:
+    """Whether "sum <argument>" is the sum command's "stats": "sum stats off" is, "sum + 5" isn't."""
+    words = argument.split(maxsplit=1)
+    return bool(words) and words[0].lower() == 'stats'
 
 
 def sum_status(total: str) -> list[str]:

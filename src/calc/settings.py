@@ -56,6 +56,7 @@ class Settings:
     preview: bool = True  # show what the line would give while typing
     twenty_four: bool = False  # times of day on a 24-hour clock (time mode)
     autosave: bool = False  # keep calc mode's variables between sessions
+    sum_stats: bool = False  # in sum mode, show the entries' count, mean, min and max
 
 
 type Getter = Callable[[Settings], str]
@@ -126,7 +127,10 @@ def pick[Choice: str](argument: str, options: tuple[Choice, ...], what: str) -> 
 # --------------------------------------------------------------------------------------------
 
 
-def _toggle(attr: str, label: str, summary: str, group: str) -> Setting:
+def _toggle(attr: str, label: str, summary: str, group: str, *, name: str | None = None) -> Setting:
+    """An on/off setting for the field `attr`, with the command `name` (default: the field's name)."""
+    name = name or attr
+
     def show(settings: Settings) -> str:
         return 'on' if getattr(settings, attr) else 'off'
 
@@ -136,8 +140,9 @@ def _toggle(attr: str, label: str, summary: str, group: str) -> Setting:
     def change(settings: Settings, argument: str) -> None:
         setattr(settings, attr, parse_toggle(argument))
 
-    options = (('on', f'turn {attr} on'), ('off', f'turn {attr} off'))
-    return Setting((attr,), label, 'on|off', summary, group, show, change, describe, options)
+    options = (('on', f'turn {name} on'), ('off', f'turn {name} off'))
+    fields = (attr,) if name != attr else ()
+    return Setting((name,), label, 'on|off', summary, group, show, change, describe, options, fields)
 
 
 def _change_precision(settings: Settings, argument: str) -> None:
@@ -324,6 +329,13 @@ SETTINGS: Final[tuple[Setting, ...]] = (
         fields=('undo',),
     ),
     _toggle('preview', 'Live preview', 'show what the line would give while you type', GENERAL),
+    _toggle(
+        'sum_stats',
+        'Sum stats',
+        'in sum mode, show the count, mean, min and max of the entries (also "sum stats on|off")',
+        GENERAL,
+        name='sumstats',
+    ),
     Setting(
         names=('clock',),
         label='Clock',
@@ -344,3 +356,22 @@ def find_setting(word: str) -> Setting | None:
         if word in setting.names:
             return setting
     return None
+
+
+SUM_STATS: Final = next(setting for setting in SETTINGS if setting.name == 'sumstats')
+
+
+def run_setting_command(setting: Setting, settings: Settings, argument: str) -> bool:
+    """What a setting's command does: show the setting (no argument), change it, or put it back to its default
+    ("reset"), printing what happened. True when it was changed, and so needs saving."""
+    if not argument.strip():
+        print(f'{setting.label} is currently {style.value(setting.describe_value(settings))}')
+        return False
+    resetting = argument.strip().lower() == 'reset'
+    if resetting:
+        setting.reset(settings)
+    else:
+        setting.change(settings, argument)
+    note = ' ' + style.dim('(the default)') if resetting else ''
+    print(f'{setting.label} is now {style.value(setting.describe_value(settings))}{note}')
+    return True
