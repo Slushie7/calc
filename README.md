@@ -74,7 +74,10 @@ doesn't undo one changed in another: each saves only what it changed. Variables 
   `as fraction` shows the last result again that way. The value itself never changes. A denominator
   is kept as given (`0.5 as fraction 16` is 8/16); add `reduce` (or `reduced`) after it to reduce the
   fraction when it can be (`0.5 as fraction 16 reduce` is 1/2). Without a denominator, a fraction is
-  always reduced. `/` is short for `fraction`: `as /`, `as / 16`, `in /16 reduce`.
+  always reduced. `/` is short for `fraction`: `as /`, `as / 16`, `in /16 reduce`. `as eng` shows
+  engineering form with an SI prefix (`7.05k`, `220n`), `as sci` scientific notation (`1.23456E+5`),
+  and `as %` (or `as percent`) a percentage (0.125 is `12.5%`). Only `as fraction`, `as hex` and
+  `as bin` take a number.
 - **Switching modes:** enter a mode's name (`calc`, `time`, `convert` or `conv`, `fuses`), or
   `mode` (or `modes`) to list them. Put a line after the mode's name to switch and run it there in
   one go: `convert 600C to F` from any mode, `time 9am to 5pm to minutes`, `calc 2**10`,

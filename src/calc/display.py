@@ -24,7 +24,7 @@ from .numbers import MAX_INT_DIGITS, decimal_of_int, int_text, whole_number
 from .settings import MAX_PAD, Settings
 
 type Number = Decimal | int | float | Fraction
-type RequestKind = Literal['fraction', 'hex', 'bin', 'dec']
+type RequestKind = Literal['fraction', 'hex', 'bin', 'dec', 'eng', 'sci', 'percent']
 
 MAX_DENOMINATOR: Final = 1000  # for "as fraction" without a denominator
 
@@ -70,7 +70,8 @@ class Request:
 
     def __str__(self) -> str:
         size = f' {self.size}' if self.size is not None else ''
-        return f'as {self.kind}{size}' + (' reduced' if self.reduce and self.size is not None else '')
+        kind = '%' if self.kind == 'percent' else self.kind
+        return f'as {kind}{size}' + (' reduced' if self.reduce and self.size is not None else '')
 
 
 _KINDS: Final[dict[str, RequestKind]] = {
@@ -81,11 +82,19 @@ _KINDS: Final[dict[str, RequestKind]] = {
     'binary': 'bin',
     'dec': 'dec',
     'decimal': 'dec',
+    'eng': 'eng',
+    'engineering': 'eng',
+    'sci': 'sci',
+    'scientific': 'sci',
+    'percent': 'percent',
+    '%': 'percent',
 }
+_SIZED: Final[frozenset[RequestKind]] = frozenset({'fraction', 'hex', 'bin'})  # the kinds a number can follow
 # "/" is short for "fraction": "as / 16", "in /16 reduce". A number can follow it without a space; after a word, it
-# needs one. "reduce" (or "reduced") goes last.
+# needs one. "reduce" (or "reduced") goes last. Longer words first, so "decimal" isn't read as "dec".
+_KIND_WORDS: Final = '|'.join(re.escape(word) for word in sorted(_KINDS, key=len, reverse=True))
 _REQUEST_PAT: Final = re.compile(
-    rf'(?:^|\s)(in|as)\s+({"|".join(_KINDS)}|/)(?:(?:(?<=/)\s*|\s+)(\d+))?(?:\s+(reduced?))?\s*$',
+    rf'(?:^|\s)(in|as)\s+({_KIND_WORDS}|/)(?:(?:(?<=/)\s*|\s+)(\d+))?(?:\s+(reduced?))?\s*$',
     flags=re.IGNORECASE,
 )
 
@@ -113,8 +122,8 @@ def find_request(text: str) -> tuple[str, Request, str, str] | None:
         raise CalcError(f'"{m.group(4)}" only goes with "as fraction" (after a denominator: "as fraction 16 reduce")')
     if kind == 'fraction' and size == 0:
         raise CalcError('The denominator for "as fraction" must be at least 1')
-    if kind == 'dec' and size is not None:
-        raise CalcError('"as dec" takes no number of digits')
+    if kind not in _SIZED and size is not None:
+        raise CalcError(f'"{Request(kind)}" takes no number after it')
     if kind in ('hex', 'bin') and size is not None and size > MAX_PAD:
         raise CalcError(f'Results can be zero-padded to at most {MAX_PAD:,} digits')
     return text[: m.start()].rstrip(), Request(kind, size, reduce), m.group(1).lower(), m.group(2)
@@ -163,17 +172,7 @@ def show_number(
     """
     group = grouping and settings.commas
     if request is not None:
-        match request.kind:
-            case 'fraction':
-                return _fraction(value, request.size, mixed=mixed, reduce=request.reduce)
-            case 'hex' | 'bin':
-                integer = whole_number(value)
-                if integer is None:
-                    shown = _decimal(value, settings, group=group, pad=0)
-                    raise CalcError(f"Only whole numbers can be shown {request}, and {shown} isn't one")
-                return _register(integer, request.kind, request.size, settings, group=group)
-            case 'dec':
-                return Shown(_decimal(value, settings, group=group, pad=0))
+        return _requested(value, request, settings, group=group, mixed=mixed)
     if use_format and settings.display_format in ('bin', 'hex'):
         integer = whole_number(value)
         if integer is not None:
@@ -183,6 +182,36 @@ def show_number(
         if text is not None:
             return Shown(text)
     return Shown(_decimal(value, settings, group=group, pad=settings.pad if use_format else 0))
+
+
+def _requested(value: Number, request: Request, settings: Settings, *, group: bool, mixed: bool) -> Shown:
+    """`value` as a one-off request asks ("as fraction 16", "as hex 8", "as eng", ...)."""
+    match request.kind:
+        case 'fraction':
+            shown = _fraction(value, request.size, mixed=mixed, reduce=request.reduce)
+        case 'hex' | 'bin':
+            integer = whole_number(value)
+            if integer is None:
+                plain = _decimal(value, settings, group=group, pad=0)
+                raise CalcError(f"Only whole numbers can be shown {request}, and {plain} isn't one")
+            shown = _register(integer, request.kind, request.size, settings, group=group)
+        case 'dec':
+            shown = Shown(_decimal(value, settings, group=group, pad=0))
+        case 'eng' | 'sci' | 'percent':
+            shown = _notation(value, request.kind, settings, group=group)
+    return shown
+
+
+def _notation(value: Number, kind: RequestKind, settings: Settings, *, group: bool) -> Shown:
+    """`value` in engineering form ("eng"), scientific notation ("sci") or as a percentage ("percent")."""
+    if kind == 'percent':
+        return Shown(f'{_decimal(_times_100(value), settings, group=group, pad=0)}%')
+    text = _engineering(value, settings) if kind == 'eng' else _scientific(value, settings)
+    if text is not None:
+        return Shown(text)
+    if kind == 'eng':
+        return _plain_instead(value, settings, group=group, why=_why_not_engineering(value, settings))
+    return Shown(_decimal(value, settings, group=group, pad=0))  # infinity or NaN: no scientific form
 
 
 def format_number(value: Number, settings: Settings, *, grouping: bool = True, use_format: bool = True) -> str:
@@ -473,11 +502,68 @@ def engineering(value: Decimal, precision: int, places: int | None = None, fixed
 
 
 def _engineering(value: Number, settings: Settings) -> str | None:
-    number = to_decimal(value, settings.precision)
-    exact = Decimal(repr(number)) if isinstance(number, float) else number
+    exact = _exact_decimal(value, settings.precision)
     if not exact.is_finite():
         return None
     return engineering(exact, settings.precision, settings.places, settings.places_fixed)
+
+
+def _plain_instead(value: Number, settings: Settings, *, group: bool, why: str) -> Shown:
+    """`value` as a plain decimal, with a note saying why it isn't shown as asked."""
+    return Shown(_decimal(value, settings, group=group, pad=0), note=f"{why}, so it's shown as a plain number")
+
+
+def _why_not_engineering(value: Number, settings: Settings) -> str:
+    """Why engineering() gave None for a finite `value`."""
+    exact = clean_decimal(_exact_decimal(value, settings.precision), settings.precision)
+    if not exact.is_finite():
+        return "It isn't a finite number"
+    if not min(ENGINEERING_PREFIXES) <= exact.adjusted() // 3 * 3 <= max(ENGINEERING_PREFIXES):
+        return 'No SI prefix goes that far (they run from y, 1E-24, to Y, 1E+24)'
+    return 'Its last digits were rounded away, and engineering form would show them as zeros'
+
+
+def _exact_decimal(value: Number, precision: int) -> Decimal:
+    """`value` as a Decimal: a float as the shortest decimal that reads back as it (0.1, not 0.1000000000000000055)."""
+    number = to_decimal(value, precision)
+    return Decimal(repr(number)) if isinstance(number, float) else number
+
+
+def _times_100(value: Number) -> Number:
+    """`value` as a percentage, exactly: 0.125 -> 12.5. A float goes through its shortest decimal, so 0.07 is 7
+    (0.07 * 100 in floats is 7.000000000000001)."""
+    if isinstance(value, float):
+        return Decimal(repr(value)).scaleb(2) if math.isfinite(value) else value
+    if isinstance(value, Decimal):
+        return value.scaleb(2)  # exact: only the exponent changes
+    return value * 100
+
+
+def scientific(value: Decimal, precision: int, places: int | None = None, fixed: bool = False) -> str:
+    """A finite value as a mantissa from 1 up to 10 and a power of ten: 4700 -> "4.7E+3", 0.00022 -> "2.2E-4",
+    written the way it can be typed back in. Not rounded (beyond `precision`), unless `places` is set: then the
+    mantissa has that many decimals (exactly that many when `fixed`, else at most)."""
+    value = clean_decimal(value, precision)
+    if value.is_zero():
+        mantissa_text = '0' if places is None else _round_places(value, places, fixed)
+        return f'{mantissa_text}E+0'
+    power = value.adjusted()
+    mantissa = value.scaleb(-power)
+    if places is None:
+        text = _plain(mantissa)
+    else:
+        text = _round_places(mantissa, places, fixed)
+        if abs(Decimal(text)) >= 10:  # 9.996 rounds up to 10.00: write it as 1.00E+1
+            power += 1
+            text = _round_places(Decimal(text).scaleb(-1), places, fixed)
+    return f'{text}E{power:+d}'
+
+
+def _scientific(value: Number, settings: Settings) -> str | None:
+    exact = _exact_decimal(value, settings.precision)
+    if not exact.is_finite():
+        return None
+    return scientific(exact, settings.precision, settings.places, settings.places_fixed)
 
 
 def _group(digits: str, separator: str, size: int) -> str:

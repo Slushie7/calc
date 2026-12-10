@@ -2,6 +2,12 @@
 
 # Unreleased
 
+## Showing a result another way
+
+- **`as eng`, `as sci` and `as %`**, in every mode, like `as hex`: `4700 * 1.5 as eng` is 7.05k, `123456 as sci` is
+  1.23456E+5, and `0.125 as %` is 12.5% (`as percent`, `as engineering` and `as scientific` work too). `places`
+  applies to each. A number too large or small for an SI prefix is shown plainly, with a note saying why.
+
 ## Showing a result as a fraction
 
 - **A denominator given is kept**: `0.5 as fraction 16` is 8/16 (it was reduced to 1/2), `175 cm to ft in as
