@@ -908,6 +908,9 @@ class App:
             f' {c("as hex 8")} (zero-padded), {c("as bin")}',
             f'or {c("as dec")} ({c("in")} works as well as {c("as")}). On its own, {c("as fraction")} shows the last'
             ' result again that way.',
+            f'A denominator is kept as given ({c("0.5 as fraction 16")} is 8/16); add {c("reduce")} to reduce it'
+            f' ({c("0.5 as fraction 16 reduce")} is 1/2).',
+            f'{c("/")} is short for {c("fraction")}: {c("as /")}, {c("as / 16")}, {c("in /16 reduce")}.',
             f'Only the display changes: {c("ans")}, variables and {c("copy raw")} keep the full value.'
             f' {c("places 2")} and {c("width 32")}',
             'are settings that do the same for every result. In calc mode, "in dec" is Python\'s "in" when dec is',
@@ -1036,7 +1039,7 @@ class App:
         self.running = False
 
 
-_REQUEST_TAIL_PAT: Final = re.compile(r'(?P<space>\s+)|(?P<comment>#.*)|(?P<number>\d+)|(?P<word>\w+)|(?P<other>.)')
+_REQUEST_TAIL_PAT: Final = re.compile(r'(?P<space>\s+)|(?P<comment>#.*)|(?P<number>\d+)|(?P<word>\w+|/)|(?P<other>.)')
 
 
 def _request_fragments(text: str) -> Fragments:

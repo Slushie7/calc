@@ -3,9 +3,10 @@ from fractions import Fraction
 
 import pytest
 
+from calc.display import Request
 from calc.errors import CalcError
 from calc.modes.convert import ConvertMode
-from calc.modes.convert.units import CATEGORIES, UNITS, case_matches, convert, find_unit, units_in
+from calc.modes.convert.units import CATEGORIES, UNITS, Unit, case_matches, convert, find_unit, settle_kinds, units_in
 from calc.settings import Settings
 from calc.style import strip_ansi
 
@@ -308,3 +309,105 @@ def test_several_amount_errors(mode: ConvertMode, line: str, message: str) -> No
 
 def test_completion_after_several_amounts(mode: ConvertMode) -> None:
     assert [s.text for s in mode.suggestions('5 ft 9 i', explicit=False)][:1] == ['in']
+
+
+# ----------------------------------------------------------------------------------------------
+# A unit taken as one it also stands for: "16 oz to mL" is fluid ounces
+# ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ('line', 'expected', 'shown'),
+    [
+        ('16 oz to mL', '473.176473', '16 fl oz = 473.176473 mL'),
+        ('1 cup to oz', '8', '1 cup = 8 fl oz'),
+        ('8 fl oz to oz', '8', '8 fl oz = 8 fl oz'),
+        ('1 cup 2 oz to mL', '295.735295625', '1 cup 2 fl oz = 295.735295625 mL'),
+        ('2.5 cup to cup oz', '2 cup 4 fl oz', '2.5 cup = 2 cup 4 fl oz'),
+        ('10 lb to N', '44.482216152605', '10 lbf = 44.482216152605 N'),
+        ('1 lb 4 oz to lbf', '1.25', '1 lbf 4 ozf = 1.25 lbf'),
+        ('1 kg to N', '9.80665', '1 kgf = 9.80665 N'),
+        ('10 lbf to kg', '4.5359237', '10 lbf = 4.5359237 kgf'),
+    ],
+)
+def test_stand_in_units(mode: ConvertMode, line: str, expected: str, shown: str) -> None:
+    output = mode.evaluate(line)
+    assert output is not None
+    assert output.copy == expected
+    text = strip_ansi(output.text)
+    assert text.split('\n')[0] == shown
+    assert 'is taken as' in text  # the guess is always shown
+
+
+def test_stand_in_note_names_the_unit(mode: ConvertMode) -> None:
+    output = mode.evaluate('16 oz to mL')
+    assert output is not None
+    assert strip_ansi(output.text).endswith('(oz is taken as fl oz, the US fluid ounce)')
+
+
+@pytest.mark.parametrize('line', ['16 oz to lb', '1 lb to oz', '1 kg to lb', '2 lbf to N', '1 cup to mL'])
+def test_no_note_without_a_stand_in(mode: ConvertMode, line: str) -> None:
+    output = mode.evaluate(line)
+    assert output is not None
+    assert 'taken as' not in output.text
+
+
+def test_stand_in_in_an_overview(mode: ConvertMode) -> None:
+    output = mode.evaluate('1 cup 2 oz')
+    assert output is not None
+    text = strip_ansi(output.text)
+    assert text.startswith('1 cup 2 fl oz is:')
+    assert '295.735295625 mL' in text
+    assert '(oz is taken as fl oz, the US fluid ounce)' in text
+
+
+def test_stand_in_when_converting_the_last_result_again(mode: ConvertMode) -> None:
+    mode.evaluate('16 oz')  # an overview in masses
+    assert result(mode, 'to mL') == '473.176473'
+
+
+@pytest.mark.parametrize(
+    ('line', 'message'),
+    [
+        ('16 fl oz to g', "Can't convert volume (fl oz) to mass (g)"),  # never the other way round
+        ('5 oz to m', "Can't convert mass (oz) to length (m)"),
+        ('1 lb to mL', "Can't convert mass (lb) to volume (mL)"),  # only oz is also a volume
+        ('1 cup 2 lb to mL', "Can't add different kinds of unit"),
+        ('1 oz to mL N', "Can't split a result into different kinds of unit"),
+    ],
+)
+def test_no_stand_in_without_one_way_to_read_it(mode: ConvertMode, line: str, message: str) -> None:
+    with pytest.raises(CalcError, match=message.replace('(', r'\(').replace(')', r'\)')):
+        mode.evaluate(line)
+
+
+def _units(*names: str) -> list[Unit]:
+    found = [find_unit(name) for name in names]
+    assert all(unit is not None for unit in found)
+    return [unit for unit in found if unit is not None]
+
+
+def test_settle_kinds() -> None:
+    oz, floz, ozf, lb, lbf, ml, g, n = _units('oz', 'fl oz', 'ozf', 'lb', 'lbf', 'mL', 'g', 'N')
+    assert settle_kinds([oz, ml]) == {oz: floz}
+    assert settle_kinds([lb, oz, n]) == {lb: lbf, oz: ozf}
+    assert settle_kinds([oz, lb, g]) == {}  # already one kind
+    assert settle_kinds([floz, g]) is None
+    assert settle_kinds([oz, ml, n]) is None
+
+
+def test_completion_offers_what_a_stand_in_converts_to(mode: ConvertMode) -> None:
+    offered = [s.text for s in mode.suggestions('16 oz to m', explicit=False)]
+    assert 'mg' in offered  # its own kind first
+    assert 'mL' in offered
+    assert offered.index('mg') < offered.index('mL')
+    assert 'mL' not in [s.text for s in mode.suggestions('1 lb to m', explicit=False)]
+
+
+def test_as_fraction_on_its_own_after_a_stand_in(mode: ConvertMode) -> None:
+    mode.evaluate('16 oz to mL')
+    output = mode.redisplay(Request('fraction', 4))
+    assert output is not None
+    text = strip_ansi(output.text)
+    assert text.split('\n')[0] == '16 fl oz = ≈473 1/4 mL'
+    assert 'is taken as fl oz' in text

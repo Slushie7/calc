@@ -17,6 +17,8 @@ A REPL calculator with four modes:
 - **convert**: unit conversions for length, mass, volume, time, speed, temperature, area, energy,
   power, pressure, data size, angle, frequency and force, including several amounts at once
   (`5 ft 9 in to cm`, `5'9" to in`) and results split into several units (`175 cm to ft in`).
+  Where a unit can only mean another kind, it's taken as that, and the result says so: `16 oz to mL`
+  is fluid ounces, `10 lb to N` pounds-force.
 - **fuses**: estimates the current through a fuse from the voltage drop measured across it.
 
 Enter `help` at the prompt for everything else.
@@ -69,7 +71,10 @@ doesn't undo one changed in another: each saves only what it changed. Variables 
 
 - **Showing a result another way.** End a line with `as fraction` (or `in fraction`), `as fraction 16`
   (to the nearest 1/16), `as hex`, `as hex 8` (zero-padded), `as bin` or `as dec`. On its own,
-  `as fraction` shows the last result again that way. The value itself never changes.
+  `as fraction` shows the last result again that way. The value itself never changes. A denominator
+  is kept as given (`0.5 as fraction 16` is 8/16); add `reduce` (or `reduced`) after it to reduce the
+  fraction when it can be (`0.5 as fraction 16 reduce` is 1/2). Without a denominator, a fraction is
+  always reduced. `/` is short for `fraction`: `as /`, `as / 16`, `in /16 reduce`.
 - **Switching modes:** enter a mode's name (`calc`, `time`, `convert` or `conv`, `fuses`), or
   `mode` (or `modes`) to list them. Put a line after the mode's name to switch and run it there in
   one go: `convert 600C to F` from any mode, `time 9am to 5pm to minutes`, `calc 2**10`,

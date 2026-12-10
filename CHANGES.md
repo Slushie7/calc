@@ -1,5 +1,25 @@
 # Changes
 
+# Unreleased
+
+## Showing a result as a fraction
+
+- **A denominator given is kept**: `0.5 as fraction 16` is 8/16 (it was reduced to 1/2), `175 cm to ft in as
+  fraction 16` is 5 ft 8 14/16 in, and `2 as fraction 16` is 32/16 in calc mode (in the modes that show mixed numbers,
+  a whole number is still just the number: 6 ft 0 in).
+- **`reduce` (or `reduced`) after the denominator reduces it** when it can be: `0.5 as fraction 16 reduce` is 1/2.
+  Without a denominator a fraction is always reduced, as before.
+- **`/` is short for `fraction`**: `as /`, `as / 16`, `in /16 reduce`. It needs a space before it (`5 as/16` isn't a
+  request), but not after it.
+
+## convert mode
+
+- **A unit that can only mean another kind is taken as that**, and a note under the result says so: `16 oz to mL` is
+  16 fl oz (US), `1 cup to oz` is 8 fl oz, `1 cup 2 oz to mL` adds fluid ounces, and `10 lb to N`, `1 lb 4 oz to N`
+  and `70 kg to N` are pounds-, ounces- and kilograms-force (`10 lbf to kg` gives kgf). Only oz, lb and kg stand in
+  for other units, and only when there's exactly one kind the whole line can be read as; anything else is the error
+  it was (`16 fl oz to g`, `1 lb to mL`). Tab completion after `16 oz to` offers volumes and forces after the masses.
+
 # 2.6
 
 This release works through two reviews of 2.5: "calc v2.5 — Code Audit & Usability Review" (A: bugs B1-B21,

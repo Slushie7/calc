@@ -147,7 +147,7 @@ def test_b6_mixed_sign_calendar_durations(
 def test_b7_as_fraction_split_keeps_the_exact_last_result(app: App, capsys: pytest.CaptureFixture[str]) -> None:
     """B7: "as fraction 16" on a split into units stored the rounded value, so "to cm" after it gave 174.9425."""
     in_mode(app, 'convert')
-    assert lines(run(app, capsys, '175 cm to ft in as fraction 16')) == ['175 cm = ≈5 ft 8 7/8 in']
+    assert lines(run(app, capsys, '175 cm to ft in as fraction 16')) == ['175 cm = ≈5 ft 8 14/16 in']
     assert lines(run(app, capsys, 'to cm'))[0].endswith('= 175 cm')
 
 
@@ -258,7 +258,7 @@ def test_b18_negative_halves_round_away_from_zero(app: App, capsys: pytest.Captu
     assert lines(run(app, capsys, '0.25 as fraction 2', '-0.25 as fraction 2', '-0.75 as fraction 2')) == [
         '≈1/2',
         '≈-1/2',
-        '≈-1',
+        '≈-2/2',  # over the denominator given (B18 was the rounding, which still goes away from zero)
     ]
 
 

@@ -8,7 +8,7 @@ and time mode work in), so the display settings behave the same everywhere:
     format       calc mode's bin/hex/eng display, with zero-padding
     width N      negative numbers in hex and binary as an N-bit register holds them
 
-and the one-off display requests any line can end with ("... as fraction 16", "as hex 8"),
+and the one-off display requests any line can end with ("... as fraction 16", "as / 16 reduce", "as hex 8"),
 which change how one result is shown without changing a setting. Nothing here changes a value.
 """
 
@@ -64,9 +64,13 @@ class Request:
 
     kind: RequestKind
     size: int | None = None  # fraction: the denominator; hex and bin: digits to pad to
+    # fraction with a denominator: reduce the result ("as fraction 16 reduce": 8/16 shows as 1/2). Without one, a
+    # fraction is always reduced.
+    reduce: bool = False
 
     def __str__(self) -> str:
-        return f'as {self.kind}' + (f' {self.size}' if self.size is not None else '')
+        size = f' {self.size}' if self.size is not None else ''
+        return f'as {self.kind}{size}' + (' reduced' if self.reduce and self.size is not None else '')
 
 
 _KINDS: Final[dict[str, RequestKind]] = {
@@ -78,14 +82,19 @@ _KINDS: Final[dict[str, RequestKind]] = {
     'dec': 'dec',
     'decimal': 'dec',
 }
-_REQUEST_PAT: Final = re.compile(rf'(?:^|\s)(in|as)\s+({"|".join(_KINDS)})(?:\s+(\d+))?\s*$', flags=re.IGNORECASE)
+# "/" is short for "fraction": "as / 16", "in /16 reduce". A number can follow it without a space; after a word, it
+# needs one. "reduce" (or "reduced") goes last.
+_REQUEST_PAT: Final = re.compile(
+    rf'(?:^|\s)(in|as)\s+({"|".join(_KINDS)}|/)(?:(?:(?<=/)\s*|\s+)(\d+))?(?:\s+(reduced?))?\s*$',
+    flags=re.IGNORECASE,
+)
 
 
 def split_request(text: str) -> tuple[str, Request | None]:
     """`text` without a trailing display request, and the request (or None).
 
-    "5 / 3 as fraction" -> ("5 / 3", fraction); "as hex 8" on its own -> ("", hex 8), which means
-    the last result.
+    "5 / 3 as fraction" -> ("5 / 3", fraction); "x in / 16 reduce" -> ("x", fraction 16, reduced); "as hex 8" on
+    its own -> ("", hex 8), which means the last result.
     """
     found = find_request(text)
     return (text, None) if found is None else (found[0], found[1])
@@ -93,19 +102,22 @@ def split_request(text: str) -> tuple[str, Request | None]:
 
 def find_request(text: str) -> tuple[str, Request, str, str] | None:
     """Like split_request, but also the word that introduced the request ("in" or "as") and the kind's word as
-    typed ("dec"), or None when there's no request."""
+    typed ("dec", or "/" for fraction), or None when there's no request."""
     m = _REQUEST_PAT.search(text)
     if m is None:
         return None
-    kind = _KINDS[m.group(2).lower()]
+    kind = 'fraction' if m.group(2) == '/' else _KINDS[m.group(2).lower()]
     size = int(m.group(3)) if m.group(3) else None
+    reduce = m.group(4) is not None
+    if reduce and kind != 'fraction':
+        raise CalcError(f'"{m.group(4)}" only goes with "as fraction" (after a denominator: "as fraction 16 reduce")')
     if kind == 'fraction' and size == 0:
         raise CalcError('The denominator for "as fraction" must be at least 1')
     if kind == 'dec' and size is not None:
         raise CalcError('"as dec" takes no number of digits')
     if kind in ('hex', 'bin') and size is not None and size > MAX_PAD:
         raise CalcError(f'Results can be zero-padded to at most {MAX_PAD:,} digits')
-    return text[: m.start()].rstrip(), Request(kind, size), m.group(1).lower(), m.group(2)
+    return text[: m.start()].rstrip(), Request(kind, size, reduce), m.group(1).lower(), m.group(2)
 
 
 def request_span(text: str) -> int | None:
@@ -153,7 +165,7 @@ def show_number(
     if request is not None:
         match request.kind:
             case 'fraction':
-                return _fraction(value, request.size, mixed=mixed)
+                return _fraction(value, request.size, mixed=mixed, reduce=request.reduce)
             case 'hex' | 'bin':
                 integer = whole_number(value)
                 if integer is None:
@@ -298,11 +310,13 @@ def nearest_fraction(exact: Fraction, denominator: int | None) -> Fraction:
     return Fraction(-steps if exact < 0 else steps, denominator)
 
 
-def _fraction(value: Number, denominator: int | None, *, mixed: bool) -> Shown:
+def _fraction(value: Number, denominator: int | None, *, mixed: bool, reduce: bool = False) -> Shown:
+    """`value` as a fraction: over `denominator` when one is given (8/16, not 1/2) unless `reduce`, else reduced."""
     exact = _as_fraction(value)
     nearest = nearest_fraction(exact, denominator)
+    text = fraction_text(nearest, mixed=mixed, denominator=None if reduce else denominator)
     if nearest == exact:
-        return Shown(fraction_text(nearest, mixed=mixed))
+        return Shown(text)
     note = None
     if denominator is None:
         error = abs(exact - nearest)
@@ -310,7 +324,7 @@ def _fraction(value: Number, denominator: int | None, *, mixed: bool) -> Shown:
             ctx.prec = 2
             off = Decimal(error.numerator) / Decimal(error.denominator)  # (a float would underflow to 0)
         note = f'off by {off:G}'
-    return Shown(fraction_text(nearest, mixed=mixed), approximate=True, note=note)
+    return Shown(text, approximate=True, note=note)
 
 
 def _as_fraction(value: Number) -> Fraction:
@@ -343,14 +357,33 @@ def rounded_for_display(value: Fraction, settings: Settings, request: Request | 
     return Fraction(number)
 
 
-def fraction_text(value: Fraction, *, mixed: bool) -> str:
-    """ "3/2", or with mixed: "1 1/2"; whole numbers as "3"."""
+def fraction_text(value: Fraction, *, mixed: bool, denominator: int | None = None) -> str:
+    """ "3/2", or with mixed: "1 1/2"; whole numbers as "3".
+
+    denominator: show it over this denominator rather than reduced (`value` must be a whole number of steps of
+    it): 1/2 over 16 is "8/16", and 2 is "32/16", or with mixed "2" (and 0 is "0"), since there's no fraction
+    part to show."""
+    if denominator is not None:
+        return _over_denominator(value, denominator, mixed=mixed)
     if value.denominator == 1:
         return int_text(value.numerator)
     if not mixed or abs(value) < 1:
         return f'{int_text(value.numerator)}/{int_text(value.denominator)}'
     whole, rest = divmod(abs(value.numerator), value.denominator)
     return f'{"-" if value < 0 else ""}{int_text(whole)} {int_text(rest)}/{int_text(value.denominator)}'
+
+
+def _over_denominator(value: Fraction, denominator: int, *, mixed: bool) -> str:
+    """fraction_text with a denominator given: "8/16", "32/16", or mixed "1 8/16", "2", "0"."""
+    steps = value * denominator
+    assert steps.denominator == 1, 'the value must be a whole number of 1/denominator'
+    sign = '-' if value < 0 else ''
+    numerator = abs(steps.numerator)
+    whole, rest = divmod(numerator, denominator) if mixed else (0, numerator)
+    if mixed and rest == 0:
+        return f'{sign}{int_text(whole)}' if whole else '0'
+    fraction = f'{int_text(rest)}/{int_text(denominator)}'
+    return f'{sign}{int_text(whole)} {fraction}' if whole else f'{sign}{fraction}'
 
 
 # ----------------------------------------------------------------------------------------------
